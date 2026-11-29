@@ -431,7 +431,8 @@ export class RpcIngester {
       // Maps rawPayload onto PoolEvent fields per the contract event schemas:
       // - swap: topics `("swap", trader)`, data `(1, (token_in, amount_in, token_out, amount_out, referrer))`
       // - add_liquidity: topics `("add_liquidity", provider)`, data `(1, (amount_a, amount_b, shares_minted))`
-      // - remove_liquidity (`rm_liq`/`rm_liq_1s`): topics `("rm_liq",)`, data `(1, (provider, shares_burned, amount_a, amount_b))`
+      // - remove_liquidity (`rm_liq`): topics `("rm_liq",)`, data `(1, (provider, shares_burned, amount_a, amount_b))`
+      // - remove_liquidity (`rm_liq_1s`): topics `("rm_liq_1s",)`, data `(1, (provider, shares_burned, token_out, total_out))`
       // - CL position events use the provider/owner topic and a named tick/liquidity tuple.
       const payload = this._mapPayload(eventName, topics, rawPayload, contractId);
 
@@ -498,13 +499,27 @@ export class RpcIngester {
         payload["amountB"] = Number(rawPayload[1] ?? 0);
         payload["shares"] = Number(rawPayload[2] ?? 0);
       }
-    } else if (eventName === "remove_liquidity" || eventName === "rm_liq" || eventName === "rm_liq_1s") {
-      // rawPayload: (provider, shares, amount_a, amount_b) or similar
+    } else if (eventName === "remove_liquidity" || eventName === "rm_liq") {
+      // rawPayload: (provider, shares, amount_a, amount_b)
       if (Array.isArray(rawPayload)) {
         payload["provider"] = asStr(rawPayload[0]);
         payload["shares"] = Number(rawPayload[1] ?? 0);
         payload["amountA"] = Number(rawPayload[2] ?? 0);
         payload["amountB"] = Number(rawPayload[3] ?? 0);
+      }
+    } else if (eventName === "rm_liq_1s") {
+      // rawPayload: (provider, shares, token_out, total_out)
+      payload["oneSided"] = true;
+      if (Array.isArray(rawPayload)) {
+        payload["provider"] = asStr(rawPayload[0]);
+        payload["shares"] = Number(rawPayload[1] ?? 0);
+        payload["token_out"] = asStr(rawPayload[2]);
+        payload["total_out"] = Number(rawPayload[3] ?? 0);
+      }
+      const tokens = this.opts.poolTokens[contractId];
+      if (tokens) {
+        payload["tokenA"] = tokens.tokenA;
+        payload["tokenB"] = tokens.tokenB;
       }
     } else if (eventName === "mint_pos" || eventName === "burn_pos") {
       if (topics.length > 1) payload["owner"] = asStr(topics[1]);

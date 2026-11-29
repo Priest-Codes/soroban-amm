@@ -422,3 +422,33 @@ test("mod_pos and mint_1t decode to typed events with named payload fields", () 
     dust: 2,
   });
 });
+
+test("rm_liq_1s decodes one-sided liquidity removal without mapping token_out/total_out to amountA/amountB", () => {
+  const ingester = new RpcIngester(
+    { rpcUrl: "https://rpc.test", contractIds: ["C_POOL"] },
+    async () => {},
+    async () => {},
+  );
+  const provider = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  const fixture = encodeFixture("rm_liq_1s", 1, [provider, 250, "USDC", 1200]);
+  const decoded = internals(ingester)._decodeEvent({
+    type: "contract",
+    ledger: 106,
+    ledgerClosedAt: new Date().toISOString(),
+    contractId: "C_POOL",
+    id: "rm-1s",
+    pagingToken: "106-0",
+    topic: fixture.topic,
+    value: fixture.value,
+    inSuccessfulContractInvocation: true,
+  }, "C_POOL");
+
+  assert.equal(decoded?.type, "remove_liquidity");
+  assert.deepEqual(decoded?.payload, {
+    oneSided: true,
+    provider,
+    shares: 250,
+    token_out: "USDC",
+    total_out: 1200,
+  });
+});

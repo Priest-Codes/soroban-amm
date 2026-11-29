@@ -41624,6 +41624,11 @@
               "doc": "`preview_migration` could not quote the position on the CL pool.",
               "name": "PreviewFailed",
               "value": 15
+            },
+            {
+              "doc": "Candidate factory address does not implement the expected factory interface.",
+              "name": "InvalidFactory",
+              "value": 16
             }
           ],
           "doc": "",

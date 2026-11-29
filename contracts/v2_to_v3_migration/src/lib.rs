@@ -58,6 +58,8 @@ pub enum MigrationError {
     NoDefaultPair = 14,
     /// `preview_migration` could not quote the position on the CL pool.
     PreviewFailed = 15,
+    /// Candidate factory address does not implement the expected factory interface.
+    InvalidFactory = 16,
 }
 
 // ── Storage keys ─────────────────────────────────────────────────────────────
@@ -223,6 +225,7 @@ impl MigrationContract {
             return Err(MigrationError::AlreadyInitialized);
         }
         admin.require_auth();
+        Self::validate_factory(&env, &factory)?;
 
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::Factory, &factory);
@@ -236,6 +239,7 @@ impl MigrationContract {
     pub fn set_factory(env: Env, factory: Address) -> Result<(), MigrationError> {
         let admin = Self::require_admin(&env)?;
         admin.require_auth();
+        Self::validate_factory(&env, &factory)?;
         env.storage().instance().set(&DataKey::Factory, &factory);
         emit_versioned_event!(env, (Symbol::new(&env, "factory_set"),), (factory,));
         Ok(())
@@ -595,6 +599,13 @@ impl MigrationContract {
             .instance()
             .get(&DataKey::Factory)
             .ok_or(MigrationError::FactoryNotSet)
+    }
+
+    fn validate_factory(env: &Env, factory: &Address) -> Result<(), MigrationError> {
+        match FactoryClient::new(env, factory).try_is_cl_pool(factory) {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(MigrationError::InvalidFactory),
+        }
     }
 
     fn default_pair(env: &Env) -> Result<(Address, Address), MigrationError> {
@@ -3019,5 +3030,62 @@ mod tests {
         assert_eq!(f.v2_lp.balance(&f.lp), f.lp_shares);
         assert_eq!(f.ta.balance(&f.v3_pool), 0);
         assert_eq!(f.v3.position_count(), 0);
+    }
+
+    #[test]
+    fn test_initialize_rejects_invalid_factory_and_leaves_factory_unset() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let non_contract = Address::generate(&env);
+        let wrong_contract = env.register_contract(None, MockV2Pool);
+
+        let addr = env.register_contract(None, MigrationContract);
+        let client = MigrationContractClient::new(&env, &addr);
+
+        assert_eq!(
+            client.try_initialize(&admin, &non_contract),
+            Err(Ok(MigrationError::InvalidFactory))
+        );
+        assert_eq!(client.get_factory(), None);
+        assert_eq!(client.get_admin(), None);
+
+        assert_eq!(
+            client.try_initialize(&admin, &wrong_contract),
+            Err(Ok(MigrationError::InvalidFactory))
+        );
+        assert_eq!(client.get_factory(), None);
+        assert_eq!(client.get_admin(), None);
+    }
+
+    #[test]
+    fn test_set_factory_rejects_invalid_factory_and_preserves_existing() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let factory_one = env.register_contract(None, MockFactory);
+        let factory_two = env.register_contract(None, MockFactory);
+        let non_contract = Address::generate(&env);
+        let wrong_contract = env.register_contract(None, MockV2Pool);
+
+        let addr = env.register_contract(None, MigrationContract);
+        let client = MigrationContractClient::new(&env, &addr);
+        client.initialize(&admin, &factory_one);
+        assert_eq!(client.get_factory(), Some(factory_one.clone()));
+
+        assert_eq!(
+            client.try_set_factory(&non_contract),
+            Err(Ok(MigrationError::InvalidFactory))
+        );
+        assert_eq!(client.get_factory(), Some(factory_one.clone()));
+
+        assert_eq!(
+            client.try_set_factory(&wrong_contract),
+            Err(Ok(MigrationError::InvalidFactory))
+        );
+        assert_eq!(client.get_factory(), Some(factory_one));
+
+        client.set_factory(&factory_two);
+        assert_eq!(client.get_factory(), Some(factory_two));
     }
 }

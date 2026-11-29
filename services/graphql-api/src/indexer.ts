@@ -149,8 +149,15 @@ export class PoolIndexer {
     if (!this.isAnalyticsEvent(event.type)) return { inserted: true, positions: [], alerts: [] };
 
     const config = this.poolConfigs[event.poolId];
+    const isOneSidedRemoval = event.type === "remove_liquidity" && (
+      event.payload["oneSided"] === true ||
+      event.payload["total_out"] !== undefined ||
+      event.payload["totalOut"] !== undefined
+    );
     const tokenIn = toStr(event.payload["token_in"] ?? event.payload["tokenA"]);
-    const tokenOut = toStr(event.payload["token_out"] ?? event.payload["tokenB"]);
+    const tokenOut = isOneSidedRemoval
+      ? toStr(event.payload["tokenB"])
+      : toStr(event.payload["token_out"] ?? event.payload["tokenB"]);
     const existing = this.stats.get(event.poolId);
     const tokenA = config?.tokenA ?? existing?.tokenA ?? tokenIn;
     const tokenB = config?.tokenB ?? existing?.tokenB ?? tokenOut;
@@ -203,8 +210,25 @@ export class PoolIndexer {
       if (position) changedPositions.push(position);
     }
     if (event.type === "remove_liquidity" || event.type === "burn_pos") {
-      stats.reserveA = Math.max(0, stats.reserveA - toNumber(event.payload["amountA"] ?? event.payload["amount_a"]));
-      stats.reserveB = Math.max(0, stats.reserveB - toNumber(event.payload["amountB"] ?? event.payload["amount_b"]));
+      if (isOneSidedRemoval) {
+        const totalOut = toNumber(event.payload["total_out"] ?? event.payload["totalOut"]);
+        const withdrawnToken = toStr(event.payload["token_out"] ?? event.payload["tokenOut"]);
+        if (
+          withdrawnToken !== "" &&
+          stats.tokenA !== "" &&
+          stats.tokenB !== "" &&
+          stats.tokenA !== stats.tokenB
+        ) {
+          if (withdrawnToken === stats.tokenA) {
+            stats.reserveA = Math.max(0, stats.reserveA - totalOut);
+          } else if (withdrawnToken === stats.tokenB) {
+            stats.reserveB = Math.max(0, stats.reserveB - totalOut);
+          }
+        }
+      } else {
+        stats.reserveA = Math.max(0, stats.reserveA - toNumber(event.payload["amountA"] ?? event.payload["amount_a"]));
+        stats.reserveB = Math.max(0, stats.reserveB - toNumber(event.payload["amountB"] ?? event.payload["amount_b"]));
+      }
       const position = this.updatePosition(
         event,
         -toNumber(event.payload["shares"] ?? event.payload["liquidity"]),
