@@ -265,7 +265,8 @@ export const CONTRACT_METADATA = {
       "10": "NotTreasury",
       "11": "InsufficientFunding",
       "12": "TooManySchedules",
-      "13": "LpTokenMismatch"
+      "13": "LpTokenMismatch",
+      "14": "Paused"
     },
     "structs": {
       "PolVesting": [
@@ -756,7 +757,8 @@ export const CONTRACT_METADATA = {
       "5": "TooManyRoutingTokens",
       "6": "NotInitialized",
       "7": "Paused",
-      "8": "Unauthorized"
+      "8": "Unauthorized",
+      "9": "InvalidFeeBps"
     },
     "structs": {
       "PriceImpactEstimate": [
