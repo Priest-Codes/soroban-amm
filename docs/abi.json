@@ -28409,11 +28409,20 @@
       },
       {
         "function_v0": {
-          "doc": "Return the factory address.",
+          "doc": "Return the factory address, or `NotInitialized` before `initialize`.",
           "inputs": [],
           "name": "get_factory",
           "outputs": [
-            "address"
+            {
+              "result": {
+                "error_type": {
+                  "udt": {
+                    "name": "ReserveManagerError"
+                  }
+                },
+                "ok_type": "address"
+              }
+            }
           ]
         }
       },
@@ -28560,11 +28569,20 @@
       },
       {
         "function_v0": {
-          "doc": "Return the governance address.",
+          "doc": "Return the governance address, or `NotInitialized` before `initialize`.",
           "inputs": [],
           "name": "get_governance",
           "outputs": [
-            "address"
+            {
+              "result": {
+                "error_type": {
+                  "udt": {
+                    "name": "ReserveManagerError"
+                  }
+                },
+                "ok_type": "address"
+              }
+            }
           ]
         }
       },
@@ -28903,6 +28921,11 @@
               "doc": "",
               "name": "Paused",
               "value": 8
+            },
+            {
+              "doc": "A function that requires initialized governance or factory state was called before `initialize`.",
+              "name": "NotInitialized",
+              "value": 9
             }
           ],
           "doc": "",
