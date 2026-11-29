@@ -175,12 +175,24 @@ describe("assessPositionRisk — missing or invalid data", () => {
     });
     expect(r.factors.map((f) => f.name)).toEqual([INVALID_DATA_FACTOR]);
   });
-});
 
   it("treats undefined optional metrics as unknown", () => {
     expect(assessPositionRisk({ ...healthy, priceDeviationBps: undefined }).level).toBe("unknown");
     expect(assessPositionRisk({ ...healthy, rangePct: undefined }).level).toBe("unknown");
     expect(assessPositionRisk({ ...healthy, tvl: undefined }).level).toBe("unknown");
+  });
+
+  it("treats an undefined isInRange as unknown rather than out of range", () => {
+    const r = assessPositionRisk({ ...healthy, isInRange: undefined });
+    expect(r.level).toBe("unknown");
+    expect(r.score).toBe(0);
+    expect(r.factors.map((f) => f.name)).toEqual([INVALID_DATA_FACTOR]);
+  });
+
+  it("treats omitted metrics as unknown without throwing", () => {
+    const { tvl: _tvl, ...withoutTvl } = healthy;
+    expect(assessPositionRisk(withoutTvl).level).toBe("unknown");
+    expect(assessPositionRisk({}).level).toBe("unknown");
   });
 
   it("still scores explicitly supplied zero metrics", () => {
@@ -190,6 +202,10 @@ describe("assessPositionRisk — missing or invalid data", () => {
       tvl: 0,
       isInRange: true,
     });
+    expect(r.score).toBe(80);
     expect(r.level).toBe("low");
-    expect(r.factors.some((f) => f.name === "Low TVL")).toBe(true);
+    expect(r.factors).toEqual([
+      expect.objectContaining({ name: "Low TVL", severity: "high", value: 0, threshold: 10_000 }),
+    ]);
   });
+});
