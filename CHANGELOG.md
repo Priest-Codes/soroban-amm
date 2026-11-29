@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Changed
 - `packages/ui-components`: governance proposal statuses now mirror the nine contract lifecycle states. Abstain votes count toward turnout and snapshot-based quorum, analytics no longer invent turnout or timing data, and empty embeds show an empty state. Seed proposals are exported as `demoProposals` for examples and tests.
+- `packages/ui-components`: `PositionManager` no longer defaults an omitted `poolTvl` or `priceDeviationBps` to `0`, so a position whose metrics were never supplied shows the unknown risk state instead of a fabricated "Low TVL" factor (#1460). Explicitly supplied zeros are still scored (`tvl: 0` gives `score: 80` with a high-severity "Low TVL" factor). **Public type change:** every `RiskParams` field (`priceDeviationBps`, `rangePct`, `tvl`, `isInRange`) is now optional and accepts `undefined`; `assessPositionRisk` returns `level: "unknown"` with the `"Missing or invalid data"` factor when any of them is missing, so an undefined `isInRange` is no longer read as out of range.
 
 ### Fixed
 - `dex_aggregator::register_cl_pool` rejects a `fee_bps` outside `0..10_000` with the new `AggregatorError::InvalidFeeBps = 9`, mirroring the factory's `create_cl_pool` check (#1456). Any `i128` used to be stored and quoted by `quote_hop` for every request on the pair. Re-registering a known pool address is still a no-op, whatever fee it passes.
