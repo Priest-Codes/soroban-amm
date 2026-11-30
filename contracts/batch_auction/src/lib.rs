@@ -3574,13 +3574,70 @@ mod tests {
     }
 
     #[test]
+    fn test_legitimate_amm_and_cl_orders_escrow_and_settle() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        env.ledger().set_timestamp(1000);
+
+        let (ta, tb, amm_pool, admin) = setup(&env);
+        let cl_pool = deploy_cl_pool(&env, &admin, &ta, &tb);
+
+        let auction_addr = env.register_contract(None, BatchAuction);
+        let client = BatchAuctionClient::new(&env, &auction_addr);
+        client.initialize(&admin, &30_u64);
+        client.add_venue(&admin, &amm_pool, &PoolType::Amm);
+        client.add_venue(&admin, &cl_pool, &PoolType::Cl);
+
+        let trader_amm = Address::generate(&env);
+        let trader_cl = Address::generate(&env);
+        StellarAssetClient::new(&env, &ta).mint(&trader_amm, &100_000_i128);
+        StellarAssetClient::new(&env, &ta).mint(&trader_cl, &100_000_i128);
+
+        let order_id_amm = client.submit_order(
+            &trader_amm,
+            &amm_pool,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &far_future_deadline(&env),
+        );
+        let order_id_cl = client.submit_order_cl(
+            &trader_cl,
+            &cl_pool,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &true,
+            &0_u128,
+            &None,
+            &far_future_deadline(&env),
+        );
+
+        assert_eq!(order_id_amm, 0);
+        assert_eq!(order_id_cl, 1);
+        assert_eq!(
+            StellarTokenClient::new(&env, &ta).balance(&auction_addr),
+            20_000_i128
+        );
+
+        env.ledger().set_timestamp(1031);
+        let results = client.settle_batch();
+        assert_eq!(results.len(), 2);
+        assert!(results.get(0).unwrap() > 0);
+        assert!(results.get(1).unwrap() > 0);
+        assert!(StellarTokenClient::new(&env, &tb).balance(&trader_amm) > 0);
+        assert!(StellarTokenClient::new(&env, &tb).balance(&trader_cl) > 0);
+    }
+
+    #[test]
     fn test_submit_order_cl_rejects_amm_pool_without_trapping_or_escrow() {
         let env = Env::default();
         env.mock_all_auths_allowing_non_root_auth();
         env.ledger().set_timestamp(1000);
 
-        let admin = Address::generate(&env);
-        let (ta, tb, amm_pool) = deploy_pool(&env, &admin);
+        let (ta, tb, amm_pool, admin) = setup(&env);
 
         let auction_addr = env.register_contract(None, BatchAuction);
         let client = BatchAuctionClient::new(&env, &auction_addr);
@@ -3616,8 +3673,7 @@ mod tests {
         env.mock_all_auths_allowing_non_root_auth();
         env.ledger().set_timestamp(1000);
 
-        let admin = Address::generate(&env);
-        let (ta, tb, amm_pool) = deploy_pool(&env, &admin);
+        let (ta, tb, amm_pool, admin) = setup(&env);
 
         let auction_addr = env.register_contract(None, BatchAuction);
         let client = BatchAuctionClient::new(&env, &auction_addr);
