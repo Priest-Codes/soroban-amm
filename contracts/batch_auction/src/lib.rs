@@ -980,16 +980,19 @@ impl BatchAuction {
         pool_type: PoolType,
         token_in: &Address,
         token_out: &Address,
-    ) -> bool {
+    ) -> Result<bool, AuctionError> {
         let (pool_token_a, pool_token_b) = match pool_type {
-            PoolType::Amm => {
-                let info = AmmPoolClient::new(env, pool).get_info();
-                (info.token_a, info.token_b)
-            }
-            PoolType::Cl => ConcentratedLiquidityClient::new(env, pool).get_tokens(),
+            PoolType::Amm => match AmmPoolClient::new(env, pool).try_get_info() {
+                Ok(Ok(info)) => (info.token_a, info.token_b),
+                _ => return Err(AuctionError::UnknownVenue),
+            },
+            PoolType::Cl => match ConcentratedLiquidityClient::new(env, pool).try_get_tokens() {
+                Ok(Ok(tokens)) => tokens,
+                _ => return Err(AuctionError::UnknownVenue),
+            },
         };
-        (token_in == &pool_token_a && token_out == &pool_token_b)
-            || (token_in == &pool_token_b && token_out == &pool_token_a)
+        Ok((token_in == &pool_token_a && token_out == &pool_token_b)
+            || (token_in == &pool_token_b && token_out == &pool_token_a))
     }
 
     /// Validate `pool` as a legitimate settlement venue trading exactly the
@@ -1018,11 +1021,19 @@ impl BatchAuction {
         token_in: &Address,
         token_out: &Address,
     ) -> Result<(), AuctionError> {
-        if !Self::pool_matches_pair(env, pool, pool_type, token_in, token_out) {
+        if !Self::pool_matches_pair(env, pool, pool_type, token_in, token_out)? {
             return Err(AuctionError::InvalidPoolTokenPair);
         }
-        if Self::is_venue_allowed(env.clone(), pool.clone()) {
-            return Ok(());
+        if let Some(allowed_type) = env
+            .storage()
+            .instance()
+            .get::<_, PoolType>(&DataKey::Venue(pool.clone()))
+        {
+            return if allowed_type == pool_type {
+                Ok(())
+            } else {
+                Err(AuctionError::UnknownVenue)
+            };
         }
         let factory: Option<Address> = env.storage().instance().get(&DataKey::Factory);
         let Some(factory) = factory else {
@@ -1070,8 +1081,12 @@ impl BatchAuction {
     /// (e.g. via `remove_venue`), which is orthogonal to whatever tokens that
     /// order recorded at submission time.
     fn venue_is_registered(env: &Env, pool: &Address, pool_type: PoolType) -> bool {
-        if Self::is_venue_allowed(env.clone(), pool.clone()) {
-            return true;
+        if let Some(allowed_type) = env
+            .storage()
+            .instance()
+            .get::<_, PoolType>(&DataKey::Venue(pool.clone()))
+        {
+            return allowed_type == pool_type;
         }
         let factory: Option<Address> = env.storage().instance().get(&DataKey::Factory);
         let Some(factory) = factory else {
@@ -3511,6 +3526,180 @@ mod tests {
             &far_future_deadline(&env),
         );
         assert_eq!(result, Err(Ok(AuctionError::UnknownVenue)));
+        assert_eq!(
+            StellarTokenClient::new(&env, &ta).balance(&trader),
+            10_000_i128
+        );
+        assert_eq!(client.get_pending_orders().len(), 0);
+    }
+
+    #[test]
+    fn test_submit_order_with_non_contract_venue_returns_typed_error_without_escrow() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        env.ledger().set_timestamp(1000);
+
+        let admin = Address::generate(&env);
+        let ta = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
+        let tb = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
+        let non_contract = Address::generate(&env);
+
+        let auction_addr = env.register_contract(None, BatchAuction);
+        let client = BatchAuctionClient::new(&env, &auction_addr);
+        client.initialize(&admin, &30_u64);
+        client.add_venue(&admin, &non_contract, &PoolType::Amm);
+
+        let trader = Address::generate(&env);
+        StellarAssetClient::new(&env, &ta).mint(&trader, &10_000_i128);
+
+        let result = client.try_submit_order(
+            &trader,
+            &non_contract,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &far_future_deadline(&env),
+        );
+        assert_eq!(result, Err(Ok(AuctionError::UnknownVenue)));
+        assert_eq!(
+            StellarTokenClient::new(&env, &ta).balance(&trader),
+            10_000_i128
+        );
+        assert_eq!(client.get_pending_orders().len(), 0);
+    }
+
+    #[test]
+    fn test_legitimate_amm_and_cl_orders_escrow_and_settle() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        env.ledger().set_timestamp(1000);
+
+        let (ta, tb, amm_pool, admin) = setup(&env);
+        let cl_pool = deploy_cl_pool(&env, &admin, &ta, &tb);
+
+        let auction_addr = env.register_contract(None, BatchAuction);
+        let client = BatchAuctionClient::new(&env, &auction_addr);
+        client.initialize(&admin, &30_u64);
+        client.add_venue(&admin, &amm_pool, &PoolType::Amm);
+        client.add_venue(&admin, &cl_pool, &PoolType::Cl);
+
+        let trader_amm = Address::generate(&env);
+        let trader_cl = Address::generate(&env);
+        StellarAssetClient::new(&env, &ta).mint(&trader_amm, &100_000_i128);
+        StellarAssetClient::new(&env, &ta).mint(&trader_cl, &100_000_i128);
+
+        let order_id_amm = client.submit_order(
+            &trader_amm,
+            &amm_pool,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &far_future_deadline(&env),
+        );
+        let order_id_cl = client.submit_order_cl(
+            &trader_cl,
+            &cl_pool,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &true,
+            &0_u128,
+            &None,
+            &far_future_deadline(&env),
+        );
+
+        assert_eq!(order_id_amm, 0);
+        assert_eq!(order_id_cl, 1);
+        assert_eq!(
+            StellarTokenClient::new(&env, &ta).balance(&auction_addr),
+            20_000_i128
+        );
+
+        env.ledger().set_timestamp(1031);
+        let results = client.settle_batch();
+        assert_eq!(results.len(), 2);
+        assert!(results.get(0).unwrap() > 0);
+        assert!(results.get(1).unwrap() > 0);
+        assert!(StellarTokenClient::new(&env, &tb).balance(&trader_amm) > 0);
+        assert!(StellarTokenClient::new(&env, &tb).balance(&trader_cl) > 0);
+    }
+
+    #[test]
+    fn test_submit_order_cl_rejects_amm_pool_without_trapping_or_escrow() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        env.ledger().set_timestamp(1000);
+
+        let (ta, tb, amm_pool, admin) = setup(&env);
+
+        let auction_addr = env.register_contract(None, BatchAuction);
+        let client = BatchAuctionClient::new(&env, &auction_addr);
+        client.initialize(&admin, &30_u64);
+        client.add_venue(&admin, &amm_pool, &PoolType::Amm);
+
+        let trader = Address::generate(&env);
+        StellarAssetClient::new(&env, &ta).mint(&trader, &10_000_i128);
+
+        let result = client.try_submit_order_cl(
+            &trader,
+            &amm_pool,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &true,
+            &0_u128,
+            &None,
+            &far_future_deadline(&env),
+        );
+        assert_eq!(result, Err(Ok(AuctionError::UnknownVenue)));
+        assert_eq!(
+            StellarTokenClient::new(&env, &ta).balance(&trader),
+            10_000_i128
+        );
+        assert_eq!(client.get_pending_orders().len(), 0);
+    }
+
+    #[test]
+    fn test_settle_batch_refunds_when_venue_type_changes_before_settlement() {
+        let env = Env::default();
+        env.mock_all_auths_allowing_non_root_auth();
+        env.ledger().set_timestamp(1000);
+
+        let (ta, tb, amm_pool, admin) = setup(&env);
+
+        let auction_addr = env.register_contract(None, BatchAuction);
+        let client = BatchAuctionClient::new(&env, &auction_addr);
+        client.initialize(&admin, &30_u64);
+        client.add_venue(&admin, &amm_pool, &PoolType::Amm);
+
+        let trader = Address::generate(&env);
+        StellarAssetClient::new(&env, &ta).mint(&trader, &10_000_i128);
+
+        client.submit_order(
+            &trader,
+            &amm_pool,
+            &ta,
+            &tb,
+            &10_000_i128,
+            &0_i128,
+            &1100_u64,
+        );
+
+        // Re-registering the same address under a different PoolType makes the
+        // pending AMM order fail type-aware revalidation cleanly at settlement.
+        client.add_venue(&admin, &amm_pool, &PoolType::Cl);
+
+        env.ledger().set_timestamp(1035);
+        let results = client.settle_batch();
+        assert_eq!(results.len(), 0);
         assert_eq!(
             StellarTokenClient::new(&env, &ta).balance(&trader),
             10_000_i128

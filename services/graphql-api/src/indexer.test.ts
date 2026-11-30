@@ -119,6 +119,78 @@ describe("indexEvent", () => {
     [stats] = idx.getPoolStats("p1");
     assert.equal(stats.tvl, 0);
   });
+
+  it("one-sided remove_liquidity debits only token A reserve and subtracts actual shares", () => {
+    const idx = makeIndexer();
+    idx.indexEvent({
+      id: "a1",
+      poolId: "p1",
+      type: "add_liquidity",
+      timestamp: NOW,
+      payload: { provider: "lp1", shares: 1000, amountA: 10_000, amountB: 20_000, tokenA: "XLM", tokenB: "USDC" },
+    });
+    idx.indexEvent({
+      id: "r1s-a",
+      poolId: "p1",
+      type: "remove_liquidity",
+      timestamp: NOW,
+      payload: { oneSided: true, provider: "lp1", shares: 400, token_out: "XLM", total_out: 3_000 },
+    });
+
+    const [stats] = idx.getPoolStats("p1");
+    assert.equal(stats.reserveA, 7_000);
+    assert.equal(stats.reserveB, 20_000);
+    const [pos] = idx.getPositions("lp1");
+    assert.equal(pos.shares, 600);
+  });
+
+  it("one-sided remove_liquidity debits only token B reserve and subtracts actual shares", () => {
+    const idx = makeIndexer();
+    idx.indexEvent({
+      id: "a1",
+      poolId: "p1",
+      type: "add_liquidity",
+      timestamp: NOW,
+      payload: { provider: "lp1", shares: 1000, amountA: 10_000, amountB: 20_000, tokenA: "XLM", tokenB: "USDC" },
+    });
+    idx.indexEvent({
+      id: "r1s-b",
+      poolId: "p1",
+      type: "remove_liquidity",
+      timestamp: NOW,
+      payload: { oneSided: true, provider: "lp1", shares: 250, token_out: "USDC", total_out: 5_000 },
+    });
+
+    const [stats] = idx.getPoolStats("p1");
+    assert.equal(stats.reserveA, 10_000);
+    assert.equal(stats.reserveB, 15_000);
+    const [pos] = idx.getPositions("lp1");
+    assert.equal(pos.shares, 750);
+  });
+
+  it("one-sided remove_liquidity without pool config or token order does not debit reserves", () => {
+    const idx = new PoolIndexer(() => NOW);
+    idx.indexEvent({
+      id: "a1",
+      poolId: "unconfigured",
+      type: "add_liquidity",
+      timestamp: NOW,
+      payload: { provider: "lp1", shares: 500, amountA: 1_000, amountB: 2_000 },
+    });
+    idx.indexEvent({
+      id: "r1s-unknown",
+      poolId: "unconfigured",
+      type: "remove_liquidity",
+      timestamp: NOW,
+      payload: { oneSided: true, provider: "lp1", shares: 200, token_out: "USDC", total_out: 400 },
+    });
+
+    const [stats] = idx.getPoolStats("unconfigured");
+    assert.equal(stats.reserveA, 1_000);
+    assert.equal(stats.reserveB, 2_000);
+    const [pos] = idx.getPositions("lp1");
+    assert.equal(pos.shares, 300);
+  });
 });
 
 // ── Retention pruning ────────────────────────────────────────────────────
